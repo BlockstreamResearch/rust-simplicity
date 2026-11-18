@@ -240,18 +240,38 @@ fn lex_all(input: &str) -> Result<Vec<Spanned>, ErrorSet> {
     Ok(tokens)
 }
 
+/// Maximum nesting depth of parentheses and sub-expressions the parser accepts.
+const MAX_NESTING_DEPTH: usize = 64;
+
 struct Parser {
     tokens: Vec<Spanned>,
     pos: usize,
+    depth: usize,
 }
 
 impl Parser {
     fn new(tokens: Vec<Spanned>) -> Self {
-        Parser { tokens, pos: 0 }
+        Parser {
+            tokens,
+            pos: 0,
+            depth: 0,
+        }
     }
 
     fn peek(&self) -> Option<&Token> {
         self.tokens.get(self.pos).map(|s| &s.token)
+    }
+
+    /// Enter one more level of nesting, failing if it is too deep
+    fn enter(&mut self) -> Result<(), ErrorSet> {
+        if self.depth >= MAX_NESTING_DEPTH {
+            return Err(ErrorSet::single(
+                self.current_position(),
+                Error::NestingTooDeep,
+            ));
+        }
+        self.depth += 1;
+        Ok(())
     }
 
     fn current_position(&self) -> Position {
@@ -393,6 +413,13 @@ fn parse_arrow(p: &mut Parser) -> Result<(Option<Type>, Option<Type>), ErrorSet>
 
 /// Parse an expression
 fn parse_expr<J: Jet + 'static>(p: &mut Parser) -> Result<Expression, ErrorSet> {
+    p.enter()?;
+    let ret = parse_expr_inner::<J>(p);
+    p.depth -= 1;
+    ret
+}
+
+fn parse_expr_inner<J: Jet + 'static>(p: &mut Parser) -> Result<Expression, ErrorSet> {
     let position = p.current_position();
 
     match p.peek().cloned() {
@@ -718,9 +745,11 @@ fn parse_type_atom_inner(p: &mut Parser) -> Result<Option<Type>, ErrorSet> {
             }
         }
         Some(Token::LParen) => {
+            p.enter()?;
             p.advance();
             let ty = parse_type(p)?;
             p.expect(&Token::RParen)?;
+            p.depth -= 1;
             Ok(ty)
         }
         Some(Token::Symbol(_)) | Some(Token::Underscore) => {
@@ -763,6 +792,26 @@ mod tests {
     use super::*;
 
     use crate::jet::Core;
+
+    #[test]
+    fn nesting_limit() {
+        let expr = |n: usize| format!("main := {}witness{}", "(".repeat(n), ")".repeat(n));
+        let ty = |n: usize| format!("U : {}1{} -> 1", "(".repeat(n), ")".repeat(n));
+        let opens = |s: &str| format!("{}{}", s, "(".repeat(MAX_NESTING_DEPTH + 1));
+
+        parse_line_vector::<Core>(&expr(MAX_NESTING_DEPTH - 1)).unwrap();
+        parse_line_vector::<Core>(&expr(MAX_NESTING_DEPTH)).unwrap_err();
+        parse_line_vector::<Core>(&opens("main := ")).unwrap_err();
+        parse_line_vector::<Core>(&format!(
+            "main := {}unit",
+            "injl ".repeat(MAX_NESTING_DEPTH)
+        ))
+        .unwrap_err();
+
+        parse_line_vector::<Core>(&ty(MAX_NESTING_DEPTH)).unwrap();
+        parse_line_vector::<Core>(&ty(MAX_NESTING_DEPTH + 1)).unwrap_err();
+        parse_line_vector::<Core>(&opens("U : ")).unwrap_err();
+    }
 
     #[test]
     fn fixed_vectors() {
