@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 // - library sources (CORE, BITCOIN, ELEMENTS): always, except TEST_UTILS_ONLY (test-utils only);
 // - test sources (TEST): with test-utils only;
 // - never anything in EXCLUDED.
-// Each source goes in the library named by its directory: bitcoin/, elements/, or common.
 include!("depend/simplicity-sources.rs");
 
 const SIMPLICITY_DIR: &str = "depend/simplicity";
@@ -38,26 +37,8 @@ const EXCLUDED: &[(&str, &str)] = &[
     ("typeSkipTest.c", "only used by test.c"),
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Library {
-    Common,
-    Bitcoin,
-    Elements,
-}
-
-/// The library a source belongs in, by its directory in libsimplicity.
-fn library(source: &str) -> Library {
-    if source.starts_with("bitcoin/") {
-        Library::Bitcoin
-    } else if source.starts_with("elements/") {
-        Library::Elements
-    } else {
-        Library::Common
-    }
-}
-
-/// The sources to compile into `lib`, following the rules at the top of this file.
-fn sources(lib: Library) -> Vec<PathBuf> {
+/// The sources to compile, following the rules at the top of this file.
+fn sources() -> Vec<PathBuf> {
     let test_utils = cfg!(feature = "test-utils");
     let library_sources = CORE_SOURCES
         .iter()
@@ -70,7 +51,6 @@ fn sources(lib: Library) -> Vec<PathBuf> {
     library_sources
         .chain(test_sources)
         .filter(|source| !EXCLUDED.iter().any(|(excluded, _)| excluded == source))
-        .filter(|source| library(source) == lib)
         .map(|source| Path::new(SIMPLICITY_DIR).join(source))
         .collect()
 }
@@ -119,25 +99,15 @@ fn main() {
         build.include("wasm-sysroot");
     }
 
-    // Chain-independent code goes in its own library, which each chain's library links against.
-    // Compiling it into every chain's library instead breaks the MSRV build: Rust 1.74 links native
-    // libraries with --whole-archive, so the duplicate objects collide.
+    // The jet wrappers call chain-specific code, which calls back into common code.
+    // Keep them in one archive so the linker can resolve both directions.
     build
-        .clone()
-        .files(sources(Library::Common))
-        .file("depend/wrapper.c")
-        .file("depend/jets_wrapper.c")
-        .compile("RustSimplicityCommon");
-
-    // Build the Bitcoin transaction environment's library.
-    build
-        .clone()
-        .files(sources(Library::Bitcoin))
-        .file("depend/bitcoin_env.c")
-        .compile("BitcoinSimplicity");
-
-    build
-        .files(sources(Library::Elements))
-        .file("depend/env.c")
-        .compile("ElementsSimplicity");
+        .files(sources())
+        .files([
+            "depend/bitcoin_env.c",
+            "depend/env.c",
+            "depend/wrapper.c",
+            "depend/jets_wrapper.c",
+        ])
+        .compile("RustSimplicity");
 }
