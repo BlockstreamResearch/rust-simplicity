@@ -205,10 +205,24 @@ struct Spanned {
 fn lex_all(input: &str) -> Result<Vec<Spanned>, ErrorSet> {
     let mut lexer: Lexer<'_, Token> = Token::lexer(input);
     let mut tokens = Vec::new();
+
+    // Line-column position of the next character to scan, so the input is scanned only once.
+    let (mut line, mut col, mut scanned) = (1, 1, 0);
     while let Some(result) = lexer.next() {
         let span = lexer.span();
-        // Compute line-column position
-        let position = offset_to_position(input, span.start);
+
+        for ch in input[scanned..span.start].chars() {
+            if ch == '\n' {
+                line += 1;
+                col = 1;
+            } else {
+                col += 1;
+            }
+        }
+
+        scanned = span.start;
+        let position = Position::new(line, col);
+
         match result {
             Ok(token) => tokens.push(Spanned { token, position }),
             Err(()) => {
@@ -222,25 +236,8 @@ fn lex_all(input: &str) -> Result<Vec<Spanned>, ErrorSet> {
             }
         }
     }
-    Ok(tokens)
-}
 
-/// Convert a byte offset into line-column
-fn offset_to_position(input: &str, offset: usize) -> Position {
-    let mut line: usize = 1;
-    let mut col: usize = 1;
-    for (i, ch) in input.char_indices() {
-        if i >= offset {
-            break;
-        }
-        if ch == '\n' {
-            line += 1;
-            col = 1;
-        } else {
-            col += 1;
-        }
-    }
-    Position::new(line, col)
+    Ok(tokens)
 }
 
 struct Parser {
