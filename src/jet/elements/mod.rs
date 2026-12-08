@@ -8,7 +8,7 @@ mod tests;
 pub use environment::{ElementsEnv, ElementsUtxo};
 
 use super::init::elements::Elements;
-use super::JetEnvironment;
+use super::{JetEnvironment, SignatureCheck};
 use simplicity_sys::c_jets::frame_ffi::CFrameItem;
 use simplicity_sys::CElementsTxEnv;
 
@@ -27,5 +27,13 @@ impl<T: core::borrow::Borrow<elements::Transaction>> JetEnvironment for Elements
         jet: &Self::Jet,
     ) -> fn(&mut CFrameItem, CFrameItem, &Self::CJetEnvironment) -> bool {
         super::init::elements::c_jet_ptr(jet)
+    }
+
+    fn signature_check(jet: &Self::Jet) -> Option<SignatureCheck> {
+        match jet {
+            Elements::Bip0340Verify => Some(SignatureCheck::Bip0340Verify),
+            Elements::CheckSigVerify => Some(SignatureCheck::CheckSigVerify),
+            _ => None,
+        }
     }
 }

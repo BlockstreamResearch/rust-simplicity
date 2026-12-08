@@ -289,6 +289,9 @@ impl RedeemNode {
     /// Pruning fails with [`ExecutionError::PruningFailed`] if the pruned program does not pass
     /// the check in step 5.
     /// The other pruning steps never fail.
+    ///
+    /// To prune a program whose signatures do not exist yet, for example to size a transaction
+    /// before setting its fee, see [`crate::jet::placeholder_sigs`].
     pub fn prune<JE: JetEnvironment>(&self, env: &JE) -> Result<Arc<RedeemNode>, ExecutionError> {
         self.prune_with_tracker(env, &mut SetTracker::default())
     }

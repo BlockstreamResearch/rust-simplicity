@@ -10,7 +10,7 @@ mod tests;
 pub use environment::BitcoinEnv;
 
 use super::init::bitcoin::Bitcoin;
-use super::JetEnvironment;
+use super::{JetEnvironment, SignatureCheck};
 use simplicity_sys::c_jets::frame_ffi::CFrameItem;
 use simplicity_sys::CBitcoinTxEnv;
 
@@ -26,5 +26,13 @@ impl<T: core::borrow::Borrow<bitcoin::Transaction>> JetEnvironment for BitcoinEn
         jet: &Self::Jet,
     ) -> fn(&mut CFrameItem, CFrameItem, &Self::CJetEnvironment) -> bool {
         super::init::bitcoin::c_jet_ptr(jet)
+    }
+
+    fn signature_check(jet: &Self::Jet) -> Option<SignatureCheck> {
+        match jet {
+            Bitcoin::Bip0340Verify => Some(SignatureCheck::Bip0340Verify),
+            Bitcoin::CheckSigVerify => Some(SignatureCheck::CheckSigVerify),
+            _ => None,
+        }
     }
 }

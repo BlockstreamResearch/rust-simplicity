@@ -1,3 +1,7 @@
+# Unreleased
+
+* Add `jet::placeholder_sigs` to prune and size a program before it is signed: `PlaceholderSignature` stands in for a missing signature, `placeholder_sigs::prune` accepts placeholders in signature jets and reports the slots to sign [#420](https://github.com/BlockstreamResearch/rust-simplicity/pull/420).
+
 # 0.10.0 - 2026-11-25
 
 * Update `simplicity-sys` to `0.9.0`, which fixes the `test-utils` binding of `evalTCOExpression` [#411](https://github.com/BlockstreamResearch/rust-simplicity/pull/411), [#413](https://github.com/BlockstreamResearch/rust-simplicity/pull/413).
