@@ -1106,7 +1106,7 @@ main := comp input comp process jet_verify : 1 -> 1"#;
     }
 
     /// Prunes `unpruned` and checks the encoding of the result as consensus does.
-    fn prune_and_check_encoding(unpruned: &RedeemNode) {
+    fn prune_and_check_encoding(unpruned: &RedeemNode) -> Arc<RedeemNode> {
         use crate::ffi::tests::{ffi::SimplicityErr, run_program, TestUpTo};
         use crate::jet::CoreEnv;
 
@@ -1119,6 +1119,11 @@ main := comp input comp process jet_verify : 1 -> 1"#;
             BitIter::from(&witness_bytes[..]),
         )
         .expect("pruned program should decode");
+        assert_eq!(
+            decoded.amr(),
+            pruned.amr(),
+            "the pruned program should be the one its encoding decodes to"
+        );
         BitMachine::for_program(&decoded)
             .expect("pruned program has reasonable bounds")
             .exec(&decoded, &env)
@@ -1132,6 +1137,7 @@ main := comp input comp process jet_verify : 1 -> 1"#;
         )
         .expect("libsimplicity should decode the pruned program");
         assert_eq!(c_result.eval_result, SimplicityErr::NoError);
+        pruned
     }
 
     #[test]
@@ -1321,6 +1327,93 @@ main := comp input comp process jet_verify : 1 -> 1"#;
             .expect("pruning should succeed");
         assert_eq!(pruned.arrow().source, unpruned.arrow().source);
         assert_eq!(pruned.arrow().target, unpruned.arrow().target);
+    }
+
+    #[test]
+    fn prune_matches_its_encoding_when_a_case_node_becomes_an_assertion() {
+        // Pruning turns `narrow` into an assertion with the IHR of `both`, so the
+        // encoding has one case node for the two. Found by the prune_generated fuzz target.
+        use crate::node::CoreConstructible;
+        use crate::Word;
+
+        type ArcNode<'brand> = Arc<ConstructNode<'brand>>;
+
+        let unpruned = types::Context::with_context(|ctx| {
+            let unit = || ArcNode::unit(&ctx);
+            let iden = || ArcNode::iden(&ctx);
+            let bit = || ArcNode::const_word(&ctx, Word::u1(1));
+            let right = unit();
+            let both = ArcNode::case(&unit(), &right).unwrap(); // (1 + 2) * 1 -> 1
+            let narrow = ArcNode::case(&right, &right).unwrap(); // (2 + 2) * 1 -> 1
+            let run_narrow_right = ArcNode::comp(
+                &ArcNode::pair(&ArcNode::injr(&bit()), &unit()).unwrap(),
+                &narrow,
+            )
+            .unwrap();
+            let run_both_left = ArcNode::comp(
+                &ArcNode::pair(&ArcNode::injl(&run_narrow_right), &iden()).unwrap(),
+                &both,
+            )
+            .unwrap();
+            let run_both_right = ArcNode::comp(
+                &ArcNode::pair(&ArcNode::injr(&bit()), &iden()).unwrap(),
+                &both,
+            )
+            .unwrap();
+            ArcNode::comp(
+                &ArcNode::pair(&run_both_right, &run_both_left).unwrap(),
+                &unit(),
+            )
+            .unwrap()
+            .finalize_unpruned()
+            .expect("program should finalize")
+        });
+        let pruned = prune_and_check_encoding(&unpruned);
+        assert!(
+            !pruned
+                .as_ref()
+                .post_order_iter::<InternalSharing>()
+                .any(|data| matches!(data.node.inner(), Inner::AssertR(..))),
+            "the pruned program should keep the case node, as its encoding does"
+        );
+    }
+
+    #[test]
+    fn prune_keeps_branches_of_case_nodes_that_become_equal() {
+        // Two case nodes take opposite branches and get one IHR when pruned, so the
+        // encoding has one node for both, which must keep both branches.
+        use crate::node::CoreConstructible;
+
+        type ArcNode<'brand> = Arc<ConstructNode<'brand>>;
+
+        let unpruned = types::Context::with_context(|ctx| {
+            let unit = || ArcNode::unit(&ctx);
+            let takes_right = ArcNode::comp(
+                &ArcNode::pair(&ArcNode::injr(&unit()), &unit()).unwrap(),
+                &ArcNode::case(&unit(), &unit()).unwrap(),
+            )
+            .unwrap();
+            // A left-tagged value of type 1 + 2, which pruning shrinks to 1 + 1.
+            let tag = ArcNode::comp(
+                &ArcNode::pair(&ArcNode::injl(&unit()), &unit()).unwrap(),
+                &ArcNode::case(
+                    &ArcNode::injl(&unit()),
+                    &ArcNode::injr(&ArcNode::injl(&unit())),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let takes_left = ArcNode::comp(
+                &ArcNode::pair(&tag, &unit()).unwrap(),
+                &ArcNode::case(&unit(), &unit()).unwrap(),
+            )
+            .unwrap();
+            ArcNode::comp(&ArcNode::pair(&takes_right, &takes_left).unwrap(), &unit())
+                .unwrap()
+                .finalize_unpruned()
+                .expect("program should finalize")
+        });
+        prune_and_check_encoding(&unpruned);
     }
 }
 
