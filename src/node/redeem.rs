@@ -272,7 +272,9 @@ impl RedeemNode {
     /// 3) Mark all (un)used case branches using the IHR of the case node.
     /// 4) Rebuild the program from the nodes reachable through used branches,
     ///    and omit unused branches.
-    /// 5) Check the encoding of the pruned program as consensus does: that it decodes, runs,
+    /// 5) Combine nodes which now share an IHR into one node which keeps the branches
+    ///    of all of them, as the encoding of the program does.
+    /// 6) Check the encoding of the pruned program as consensus does: that it decodes, runs,
     ///    and runs every node and both branches of every case node. This runs the program
     ///    again. Expressions which are not programs (1 → 1) are not checked.
     ///
@@ -287,7 +289,7 @@ impl RedeemNode {
     /// changed what the program does: nodes with equal IHRs may hide different branches, and
     /// no encoding can express such a program.
     /// Pruning fails with [`ExecutionError::PruningFailed`] if the pruned program does not pass
-    /// the check in step 5.
+    /// the check in step 6.
     /// The other pruning steps never fail.
     pub fn prune<JE: JetEnvironment>(&self, env: &JE) -> Result<Arc<RedeemNode>, ExecutionError> {
         self.prune_with_tracker(env, &mut SetTracker::default())
