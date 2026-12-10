@@ -428,7 +428,6 @@ fn typed<T>(result: std::result::Result<T, types::Error>) -> T {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use simplicity::bit_machine::ExecutionError;
     use simplicity::dag::DagLike as _;
     use simplicity::jet::elements::ElementsEnv;
     use simplicity::BitMachine;
@@ -439,7 +438,7 @@ mod tests {
         let env = ElementsEnv::dummy();
         let (mut ran, mut over_50, mut max_nodes, mut min_nodes) = (0, 0, 0, usize::MAX);
         let (mut has_case, mut has_jet, mut has_witness, mut has_disconnect) = (0, 0, 0, 0);
-        let (mut has_hidden, mut kept_case, mut failed) = (0, 0, 0);
+        let (mut has_hidden, mut kept_case) = (0, 0);
         for data in pseudorandom_inputs(N) {
             let program = generate_program(&mut Unstructured::new(&data))
                 .expect("the generator accepts any input");
@@ -471,10 +470,6 @@ mod tests {
             ran += 1;
             let pruned = match program.prune(&env) {
                 Ok(pruned) => pruned,
-                Err(ExecutionError::PruningFailed) => {
-                    failed += 1;
-                    continue;
-                }
                 Err(e) => panic!("pruning should succeed when execution does: {e}"),
             };
             has_hidden += usize::from(has(&pruned, |i| {
@@ -486,7 +481,7 @@ mod tests {
             "of {N}: ran {ran}, >50 nodes {over_50} (min {min_nodes}, max {max_nodes}), \
              case {has_case}, jet {has_jet}, witness {has_witness}, disconnect {has_disconnect}, \
              pruning hid a branch \
-             {has_hidden}, kept a case node {kept_case}, failed {failed}"
+             {has_hidden}, kept a case node {kept_case}"
         );
         // The inputs are fixed, so these only change when the generator or pruning
         // does.
@@ -499,6 +494,5 @@ mod tests {
         assert!(has_disconnect >= N / 2, "{stats}");
         assert!(has_hidden >= N * 8 / 10, "{stats}");
         assert!(kept_case >= N / 4, "{stats}");
-        assert!(failed <= N / 100, "{stats}");
     }
 }
