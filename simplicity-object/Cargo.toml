@@ -1,0 +1,27 @@
+[package]
+name = "simplicity-object"
+version = "0.1.0"
+license = "CC0-1.0"
+homepage = "https://github.com/BlockstreamResearch/rust-simplicity/"
+repository = "https://github.com/BlockstreamResearch/rust-simplicity/"
+documentation = "https://docs.rs/simplicity-object/"
+description = "Simplicity Object Format (SOF): compiled Simplicity contracts whose parameters are not filled in yet"
+edition = "2021"
+rust-version = "1.74.0"
+
+[features]
+default = ["bitcoin", "elements"]
+bitcoin = ["simplicity-lang/bitcoin"]
+elements = ["simplicity-lang/elements"]
+
+[dependencies]
+base64 = "0.21.7"
+serde = { version = "1.0.103", features = ["derive"] }
+serde_json = "1.0.149"
+simplicity-lang = { version = "0.10.0", path = "..", default-features = false }
+
+[dev-dependencies]
+bitcoin = "0.32.4"
+
+[lints]
+workspace = true

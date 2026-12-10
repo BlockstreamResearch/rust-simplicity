@@ -47,7 +47,7 @@ serde_json = "1.0.149"
 workspace = true
 
 [workspace]
-members = ["simpcli", "simplicity-sys", "fuzz"]
+members = ["simpcli", "simplicity-object", "simplicity-sys", "fuzz"]
 # Should be manually/separately tested since it has a massive dep tree
 # and not follow MSRV
 exclude = ["jets-bench"]
