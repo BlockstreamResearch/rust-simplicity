@@ -29,7 +29,9 @@
 //!   an address for use on-chain.
 //! * [`RedeemNode`] represents a program as it is embedded on-chain. Unused nodes must be
 //!   pruned, and any disconnect or witness nodes which remain must appear on-chain. This
-//!   is the only node type which has a canonical encoding.
+//!   is the only node type which has a canonical encoding. Pruning runs the program, which
+//!   normally needs its signatures; [`jet::placeholder_sigs`] explains how to prune and
+//!   size a program before signing it.
 //!
 //! # Quick Start
 //!

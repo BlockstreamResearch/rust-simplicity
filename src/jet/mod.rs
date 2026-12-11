@@ -18,9 +18,13 @@ pub mod core;
 #[cfg(feature = "elements")]
 pub mod elements;
 mod init;
+pub mod placeholder_sigs;
 pub mod type_name;
 
 pub use self::core::CoreEnv;
+pub use self::placeholder_sigs::{
+    PlaceholderSigEnv, PlaceholderSignature, PlaceholderTracker, SignatureCheck,
+};
 #[cfg(feature = "bitcoin")]
 pub use crate::jet::bitcoin::BitcoinEnv;
 #[cfg(feature = "elements")]
@@ -72,6 +76,14 @@ pub trait JetEnvironment {
     fn c_jet_ptr(
         jet: &Self::Jet,
     ) -> fn(&mut CFrameItem, CFrameItem, &Self::CJetEnvironment) -> bool;
+
+    /// Identify `jet` as one of the signature checks in [`SignatureCheck`].
+    ///
+    /// Signature checks are treated differently, for example, a program may need to be
+    /// pruned before signing. Jet families with signature jets should override this.
+    fn signature_check(_jet: &Self::Jet) -> Option<SignatureCheck> {
+        None
+    }
 }
 
 /// Family of jets that share an encoding scheme and execution environment.
