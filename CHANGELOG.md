@@ -1,3 +1,7 @@
+# Unreleased
+
+* Fix stack overflow in the `human_encoding` parser on deeply nested input by returning the new `Error::NestingTooDeep` [#397](https://github.com/BlockstreamResearch/rust-simplicity/issues/397).
+
 # 0.10.0 - 2026-11-25
 
 * Update `simplicity-sys` to `0.9.0`, which fixes the `test-utils` binding of `evalTCOExpression` [#411](https://github.com/BlockstreamResearch/rust-simplicity/pull/411), [#413](https://github.com/BlockstreamResearch/rust-simplicity/pull/413).

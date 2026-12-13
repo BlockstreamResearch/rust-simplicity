@@ -155,6 +155,7 @@ impl error::Error for ErrorSet {
             Error::NameIncomplete(_) => None,
             Error::NameMissing(_) => None,
             Error::NameRepeated(_) => None,
+            Error::NestingTooDeep => None,
             Error::NoMain => None,
             Error::ParseFailed(_) => None,
             Error::LexFailed(_) => None,
@@ -241,6 +242,8 @@ pub enum Error {
     NameMissing(Arc<str>),
     /// An expression name was used for multiple expressions.
     NameRepeated(Arc<str>),
+    /// Parentheses or sub-expressions were nested too deeply
+    NestingTooDeep,
     /// Program did not have a `main` expression
     NoMain,
     /// Parsing failed; the string (if any) is a description of the token at which
@@ -305,6 +308,7 @@ impl fmt::Display for Error {
                 write!(f, "name `{}` is referred to but does not exist", s)
             }
             Error::NameRepeated(ref s) => write!(f, "name `{}` occured mulitple times", s),
+            Error::NestingTooDeep => f.write_str("nesting is too deep"),
             Error::NoMain => f.write_str("program does not define `main`"),
             Error::NumberOutOfRange(ref n) => {
                 write!(f, "number {} was out of allowable range", n)
