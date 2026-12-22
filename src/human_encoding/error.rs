@@ -35,6 +35,13 @@ impl ErrorSet {
         self.errors.values().flatten()
     }
 
+    /// Return an iterator over the errors in the error set, each with its position.
+    pub fn iter_with_positions(&self) -> impl Iterator<Item = (Option<Position>, &Error)> {
+        self.errors
+            .iter()
+            .flat_map(|(position, errors)| errors.iter().map(move |error| (*position, error)))
+    }
+
     /// Constructs a new error set with a single error in it.
     pub fn single<P: Into<Position>, E: Into<Error>>(position: P, err: E) -> Self {
         let mut errors = BTreeMap::default();

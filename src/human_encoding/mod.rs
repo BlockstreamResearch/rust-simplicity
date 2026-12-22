@@ -36,6 +36,16 @@ impl Position {
     pub fn new(line: usize, column: usize) -> Self {
         Position { line, column }
     }
+
+    /// The line number, starting at 1.
+    pub fn line(&self) -> usize {
+        self.line
+    }
+
+    /// The column number, starting at 1, which counts chars.
+    pub fn column(&self) -> usize {
+        self.column
+    }
 }
 
 /// For named construct nodes, we abuse the `witness` combinator to support typed holes.
