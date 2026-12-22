@@ -79,6 +79,9 @@ pub extern crate ghost_cell;
 pub extern crate hashes;
 /// Re-export of hex crate
 pub extern crate hex;
+/// Re-export of logos crate
+#[cfg(feature = "human_encoding")]
+pub extern crate logos;
 
 #[cfg(bench)]
 extern crate test;
