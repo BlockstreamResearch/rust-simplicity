@@ -108,3 +108,81 @@ impl<T: Deref<Target = elements::Transaction> + Clone> SighashCache<T> {
         Ok(simplicity_sighash)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::jet::elements::ElementsEnv;
+    use elements::sighash::{Error, Prevouts};
+    use elements::taproot::ControlBlock;
+    use elements::TxOut;
+
+    /// Computes the signature hash of input `index` of the one-input dummy transaction.
+    fn sighash(
+        index: usize,
+        utxos: &[TxOut],
+        control_block: ControlBlock,
+    ) -> Result<sha256::Hash, Error> {
+        let env = ElementsEnv::dummy();
+        SighashCache::new(env.tx()).simplicity_spend_signature_hash(
+            index,
+            &Prevouts::All(utxos),
+            Cmr::unit(),
+            control_block,
+            env.genesis_hash(),
+        )
+    }
+
+    fn control_block() -> ControlBlock {
+        ElementsEnv::dummy().control_block().clone()
+    }
+
+    #[test]
+    fn wrong_utxo_count() {
+        let utxos = vec![TxOut::default(); 2];
+        assert!(sighash(0, &utxos[..1], control_block()).is_ok());
+        for n in [0, 2] {
+            let result = sighash(0, &utxos[..n], control_block());
+            assert!(matches!(result, Err(Error::PrevoutsSize)), "{:?}", result);
+        }
+    }
+
+    #[test]
+    fn input_index_out_of_range() {
+        let utxos = [TxOut::default()];
+        let result = sighash(1, &utxos, control_block());
+        assert!(
+            matches!(
+                result,
+                Err(Error::IndexOutOfInputsBounds {
+                    index: 1,
+                    inputs_size: 1
+                })
+            ),
+            "{:?}",
+            result
+        );
+        // An index past `u32::MAX` must not wrap around to input 0.
+        #[cfg(target_pointer_width = "64")]
+        {
+            let result = sighash(1 << 32, &utxos, control_block());
+            assert!(
+                matches!(result, Err(Error::IndexOutOfInputsBounds { index, .. }) if index == 1 << 32),
+                "{:?}",
+                result
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "serde")]
+    fn control_block_too_long() {
+        // rust-elements deserializes a Merkle branch of any length.
+        let mut control_block = control_block();
+        control_block.merkle_branch =
+            serde_json::from_value(vec!["00".repeat(32); 129].into()).unwrap();
+
+        let result = sighash(0, &[TxOut::default()], control_block);
+        assert!(matches!(result, Err(Error::Encode(_))), "{:?}", result);
+    }
+}

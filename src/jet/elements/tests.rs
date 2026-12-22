@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::jet::elements::{ElementsEnv, ElementsUtxo};
-use crate::jet::Elements;
+use crate::jet::{Elements, EnvError};
 use crate::node::{ConstructNode, CoreConstructible as _};
 use crate::types;
 use crate::{BitMachine, Cmr, Value};
@@ -195,5 +195,52 @@ fn annex_requires_two_witness_items() {
         assert_eq!(exec(jet, &one_item), expected, "{jet}");
         // With two or more items, a last item starting with 0x50 is an annex.
         assert_ne!(exec(jet, &two_items), expected, "{jet}");
+    }
+}
+
+#[test]
+fn new_checks_its_arguments() {
+    let dummy = ElementsEnv::dummy();
+    let utxo = ElementsUtxo::from(TxOut::default());
+    let new = |utxos: Vec<ElementsUtxo>, ix, control_block| {
+        let genesis_hash = dummy.genesis_hash();
+        ElementsEnv::new(
+            dummy.tx(),
+            utxos,
+            ix,
+            Cmr::unit(),
+            control_block,
+            None,
+            genesis_hash,
+        )
+        .err()
+    };
+    let control_block = dummy.control_block().clone();
+
+    assert_eq!(
+        new(vec![], 0, control_block.clone()),
+        Some(EnvError::WrongUtxoCount {
+            inputs: 1,
+            utxos: 0
+        })
+    );
+    assert_eq!(
+        new(vec![utxo.clone()], 1, control_block.clone()),
+        Some(EnvError::InputIndexOutOfRange {
+            index: 1,
+            inputs: 1
+        })
+    );
+
+    // rust-elements deserializes a Merkle branch of any length.
+    #[cfg(feature = "serde")]
+    for (nodes, expected) in [
+        (128, None),
+        (129, Some(EnvError::ControlBlockTooLong { nodes: 129 })),
+    ] {
+        let mut control_block = control_block.clone();
+        control_block.merkle_branch =
+            serde_json::from_value(vec!["00".repeat(32); nodes].into()).unwrap();
+        assert_eq!(new(vec![utxo.clone()], 0, control_block), expected);
     }
 }
