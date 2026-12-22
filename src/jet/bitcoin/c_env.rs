@@ -103,6 +103,8 @@ pub(super) fn new_tx_env(
     taproot: *const c_bitcoin::CTapEnv,
     ix: u32,
 ) -> c_bitcoin::CTxEnv {
+    // libsimplicity dereferences both.
+    assert!(!tx.is_null() && !taproot.is_null());
     unsafe {
         let mut tx_env = std::mem::MaybeUninit::<c_bitcoin::CTxEnv>::uninit();
         c_bitcoin::c_set_txEnv(tx_env.as_mut_ptr(), tx, taproot, ix);

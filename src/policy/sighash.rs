@@ -6,6 +6,7 @@ use std::ops::Deref;
 use hashes::sha256;
 
 use crate::jet::elements::ElementsUtxo;
+use crate::jet::EnvError;
 use crate::Cmr;
 
 pub struct SighashCache<T: Deref<Target = elements::Transaction>> {
@@ -83,12 +84,25 @@ impl<T: Deref<Target = elements::Transaction> + Clone> SighashCache<T> {
         let simplicity_env = crate::jet::elements::ElementsEnv::new(
             (*self.tx).borrow(),
             utxos,
-            input_index as u32,
+            // An index that does not fit in a `u32` is out of range too.
+            u32::try_from(input_index).unwrap_or(u32::MAX),
             script_cmr,
             control_block,
             None,
             genesis_hash,
-        );
+        )
+        .map_err(|e| match e {
+            EnvError::WrongUtxoCount { .. } => elements::sighash::Error::PrevoutsSize,
+            EnvError::InputIndexOutOfRange { inputs, .. } => {
+                elements::sighash::Error::IndexOutOfInputsBounds {
+                    index: input_index,
+                    inputs_size: inputs,
+                }
+            }
+            _ => elements::sighash::Error::Encode(elements::encode::Error::ParseFailed(
+                "invalid Simplicity spending environment",
+            )),
+        })?;
         let simplicity_sighash = simplicity_env.c_tx_env().sighash_all();
 
         Ok(simplicity_sighash)

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: CC0-1.0
 
+use crate::jet::EnvError;
 use crate::Cmr;
 
 use bitcoin::taproot::ControlBlock;
@@ -25,12 +26,27 @@ where
         ix: u32,
         script_cmr: Cmr,
         control_block: ControlBlock,
-    ) -> Self {
-        let c_tx = c_env::new_tx(tx.borrow(), utxos);
+    ) -> Result<Self, EnvError> {
+        let tx_ref: &bitcoin::Transaction = tx.borrow();
+        // libsimplicity takes counts and lengths as `u32`s, and each is at most
+        // the size of the transaction or of a UTXO script.
+        let size = utxos
+            .iter()
+            .map(|utxo| utxo.script_pubkey.len())
+            .fold(tx_ref.total_size(), usize::max);
+        EnvError::check(
+            tx_ref.input.len(),
+            utxos.len(),
+            ix,
+            control_block.merkle_branch.len(),
+            size,
+        )?;
+
+        let c_tx = c_env::new_tx(tx_ref, utxos);
         let c_tap_env = c_env::new_tap_env(&control_block, script_cmr);
         let c_tx_env = c_env::new_tx_env(c_tx, c_tap_env, ix);
 
-        BitcoinEnv { c_tx_env, tx, ix }
+        Ok(BitcoinEnv { c_tx_env, tx, ix })
     }
 
     /// The transaction of this environment

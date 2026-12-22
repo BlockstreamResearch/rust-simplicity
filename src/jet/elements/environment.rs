@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: CC0-1.0
 
+use crate::jet::EnvError;
 use crate::merkle::cmr::Cmr;
 use elements::confidential;
 use elements::taproot::ControlBlock;
@@ -64,18 +65,33 @@ where
         control_block: ControlBlock,
         annex: Option<Vec<u8>>,
         genesis_hash: elements::BlockHash,
-    ) -> Self {
-        let c_tx = c_env::new_tx(tx.borrow(), &utxos);
+    ) -> Result<Self, EnvError> {
+        let tx_ref: &elements::Transaction = tx.borrow();
+        // libsimplicity takes counts and lengths as `u32`s, and each is at most
+        // the size of the transaction or of a UTXO script.
+        let size = utxos
+            .iter()
+            .map(|utxo| utxo.script_pubkey.len())
+            .fold(tx_ref.size(), usize::max);
+        EnvError::check(
+            tx_ref.input.len(),
+            utxos.len(),
+            ix,
+            control_block.merkle_branch.as_inner().len(),
+            size,
+        )?;
+
+        let c_tx = c_env::new_tx(tx_ref, &utxos);
         let c_tap_env = c_env::new_tap_env(&control_block, script_cmr);
         let c_tx_env = c_env::new_tx_env(c_tx, c_tap_env, genesis_hash, ix);
-        ElementsEnv {
+        Ok(ElementsEnv {
             c_tx_env,
             tx,
             ix,
             control_block,
             annex,
             genesis_hash,
-        }
+        })
     }
 
     /// Obtains the FFI compatible CTxEnv from self
@@ -152,5 +168,6 @@ impl ElementsEnv<elements::Transaction> {
             None,
             elements::BlockHash::GENESIS_PREVIOUS_BLOCK_HASH,
         )
+        .expect("valid dummy environment")
     }
 }
