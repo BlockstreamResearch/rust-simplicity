@@ -166,6 +166,29 @@ fn env_hashes_match_independent_digests() {
     }
 }
 
+#[test]
+fn new_checks_utxos_and_index() {
+    let mut fixture = Fixture::new();
+    fixture.utxos.pop();
+    assert_eq!(
+        fixture.env().err(),
+        Some(EnvError::WrongUtxoCount {
+            inputs: 3,
+            utxos: 2
+        })
+    );
+
+    let mut fixture = Fixture::new();
+    fixture.ix = 3;
+    assert_eq!(
+        fixture.env().err(),
+        Some(EnvError::InputIndexOutOfRange {
+            index: 3,
+            inputs: 3
+        })
+    );
+}
+
 /// `check_lock_height` and `check_lock_time` accept a 32-bit value iff it is at
 /// most the transaction's lock height or lock time.
 ///
