@@ -44,7 +44,10 @@ pub(super) fn prune<JE: JetEnvironment, T: PruneTracker>(
     // 4) Rebuild the program from the kept nodes and prune out unused case branches.
     let pruned = rebuild(&program, &kept);
 
-    // 5) Check the encoding of the pruned program as consensus does (Consensus does
+    // 5) Give the pruned program one node for each IHR, as its encoding has.
+    let pruned = combine_equal_ihrs(pruned);
+
+    // 6) Check the encoding of the pruned program as consensus does (Consensus does
     // not allow any node to be unused).
     let arrow = pruned.arrow();
     // If the pruned program is not unit to unit, it is not a valid redeem program.
@@ -267,6 +270,188 @@ impl<'brand> Converter<Construct<'brand>, Redeem> for Finalizer {
     }
 }
 
+/// Replaces nodes which share an IHR by one node which keeps every branch any of them
+/// keeps, as the encoding does. Combining can make further IHRs equal, so this repeats.
+/// Nodes which no types fit are left for `check_encoding` to reject.
+fn combine_equal_ihrs(mut program: Arc<RedeemNode>) -> Arc<RedeemNode> {
+    let max_rounds = program
+        .as_ref()
+        .post_order_iter::<InternalSharing>()
+        .count();
+    for _ in 0..max_rounds {
+        let combined: HashMap<Ihr, Arc<RedeemNode>> = {
+            let mut by_ihr: HashMap<Ihr, Vec<&RedeemNode>> = HashMap::new();
+            for data in program.as_ref().post_order_iter::<InternalSharing>() {
+                by_ihr.entry(data.node.ihr()).or_default().push(data.node);
+            }
+            by_ihr
+                .iter()
+                .filter(|(_, nodes)| nodes.len() > 1)
+                .filter_map(|(ihr, nodes)| combine(nodes).map(|node| (*ihr, node)))
+                .collect()
+        };
+        if combined.is_empty() {
+            break;
+        }
+        program = substitute(&program, &combined);
+    }
+    program
+}
+
+/// Combines `nodes`, which have equal IHRs, into one node with their source and target
+/// types, or returns `None` if no types fit.
+fn combine(nodes: &[&RedeemNode]) -> Option<Arc<RedeemNode>> {
+    types::Context::with_context(|ctx| {
+        let first = nodes.first()?;
+        let combined = combine_construct(&ctx, nodes, &mut HashMap::new()).ok()?;
+        let arrow = first.arrow();
+        ctx.unify(
+            &combined.arrow().source,
+            &types::Type::complete(&ctx, Arc::clone(&arrow.source)),
+            "keeping the source type of nodes with equal IHRs",
+        )
+        .ok()?;
+        ctx.unify(
+            &combined.arrow().target,
+            &types::Type::complete(&ctx, Arc::clone(&arrow.target)),
+            "keeping the target type of nodes with equal IHRs",
+        )
+        .ok()?;
+        let combined = combined
+            .convert::<InternalSharing, _, _>(&mut Finalizer)
+            .expect("finalization is infallible");
+        // Fails only if a branch kept by one node and hidden by another holds a witness.
+        (combined.ihr() == first.ihr()).then_some(combined)
+    })
+}
+
+/// Builds the structure of `nodes` with fresh types, keeping at each case node every
+/// branch that any of them keeps. `memo` keeps shared nodes shared.
+fn combine_construct<'brand>(
+    ctx: &types::Context<'brand>,
+    nodes: &[&RedeemNode],
+    memo: &mut HashMap<Vec<*const RedeemNode>, Arc<ConstructNode<'brand>>>,
+) -> Result<Arc<ConstructNode<'brand>>, types::Error> {
+    use super::{CoreConstructible as _, DisconnectConstructible as _, WitnessConstructible as _};
+    type ArcNode<'brand> = Arc<ConstructNode<'brand>>;
+
+    let mut key: Vec<*const RedeemNode> = nodes.iter().map(|node| *node as *const _).collect();
+    key.sort();
+    key.dedup();
+    if let Some(built) = memo.get(&key) {
+        return Ok(Arc::clone(built));
+    }
+
+    let mut lefts: Vec<&RedeemNode> = vec![];
+    let mut rights: Vec<&RedeemNode> = vec![];
+    let (mut left_cmr, mut right_cmr) = (None, None);
+    for node in nodes {
+        match node.inner() {
+            Inner::Case(left, right)
+            | Inner::Comp(left, right)
+            | Inner::Pair(left, right)
+            | Inner::Disconnect(left, right) => {
+                lefts.push(left);
+                rights.push(right);
+            }
+            Inner::AssertL(left, cmr) => {
+                lefts.push(left);
+                right_cmr = Some(*cmr);
+            }
+            Inner::AssertR(cmr, right) => {
+                left_cmr = Some(*cmr);
+                rights.push(right);
+            }
+            Inner::InjL(child) | Inner::InjR(child) | Inner::Take(child) | Inner::Drop(child) => {
+                lefts.push(child)
+            }
+            Inner::Iden
+            | Inner::Unit
+            | Inner::Fail(_)
+            | Inner::Jet(_)
+            | Inner::Word(_)
+            | Inner::Witness(_) => {}
+        }
+    }
+    let mut child = |children: &[&RedeemNode]| combine_construct(ctx, children, memo);
+
+    // Not empty: `combine` checks, and nodes of one kind each add a child per side.
+    let first = nodes[0];
+    let built = match first.inner() {
+        // Case nodes and assertions share an IHR, so they mix here.
+        Inner::Case(..) | Inner::AssertL(..) | Inner::AssertR(..) => {
+            match (lefts.is_empty(), rights.is_empty()) {
+                (false, false) => ArcNode::case(&child(&lefts)?, &child(&rights)?)?,
+                (false, true) => ArcNode::assertl(
+                    &child(&lefts)?,
+                    right_cmr.expect("an assertion hides its right branch"),
+                )?,
+                (true, false) => ArcNode::assertr(
+                    left_cmr.expect("an assertion hides its left branch"),
+                    &child(&rights)?,
+                )?,
+                (true, true) => unreachable!("a case node or assertion keeps a branch"),
+            }
+        }
+        Inner::Comp(..) => ArcNode::comp(&child(&lefts)?, &child(&rights)?)?,
+        Inner::Pair(..) => ArcNode::pair(&child(&lefts)?, &child(&rights)?)?,
+        Inner::Disconnect(..) => ArcNode::disconnect(&child(&lefts)?, &Some(child(&rights)?))?,
+        Inner::InjL(..) => ArcNode::injl(&child(&lefts)?),
+        Inner::InjR(..) => ArcNode::injr(&child(&lefts)?),
+        Inner::Take(..) => ArcNode::take(&child(&lefts)?),
+        Inner::Drop(..) => ArcNode::drop_(&child(&lefts)?),
+        Inner::Iden => ArcNode::iden(ctx),
+        Inner::Unit => ArcNode::unit(ctx),
+        Inner::Fail(entropy) => ArcNode::fail(ctx, *entropy),
+        Inner::Jet(jet) => ArcNode::jet(ctx, jet.as_ref()),
+        Inner::Word(word) => ArcNode::const_word(ctx, word.shallow_clone()),
+        Inner::Witness(value) => {
+            let witness = ArcNode::witness(ctx, Some(value.shallow_clone()));
+            ctx.unify(
+                &witness.arrow().target,
+                &types::Type::complete(ctx, Arc::clone(&first.arrow().target)),
+                "keeping the type of a witness node",
+            )?;
+            witness
+        }
+    };
+    memo.insert(key, Arc::clone(&built));
+    Ok(built)
+}
+
+/// Rebuilds `program`, replacing each node whose IHR is in `combined`.
+fn substitute(program: &RedeemNode, combined: &HashMap<Ihr, Arc<RedeemNode>>) -> Arc<RedeemNode> {
+    let mut built: HashMap<*const RedeemNode, Arc<RedeemNode>> = HashMap::new();
+    let mut root = None;
+    for data in program.post_order_iter::<InternalSharing>() {
+        let node = data.node;
+        let new = match combined.get(&node.ihr()) {
+            Some(combined) => Arc::clone(combined),
+            None => {
+                let child = |child: &Arc<RedeemNode>| Arc::clone(&built[&Arc::as_ptr(child)]);
+                let inner = node
+                    .inner()
+                    .as_ref()
+                    .map(&child)
+                    .map_disconnect(child)
+                    .map_witness(Value::shallow_clone);
+                let data = RedeemData::new(
+                    node.arrow().shallow_clone(),
+                    inner
+                        .as_ref()
+                        .map(|node| node.cached_data())
+                        .map_disconnect(|node| node.cached_data())
+                        .map_witness(Value::shallow_clone),
+                );
+                Arc::new(Node::from_parts(inner, Arc::new(data)))
+            }
+        };
+        built.insert(node as *const RedeemNode, Arc::clone(&new));
+        root = Some(new);
+    }
+    root.expect("a program has a root")
+}
+
 /// Records which nodes ran, and which branches of each case node ran.
 #[derive(Default)]
 struct AntiDosTracker {
@@ -298,8 +483,10 @@ fn check_encoding<JE: JetEnvironment>(pruned: &RedeemNode, env: &JE) -> Result<(
     )
     .map_err(|_| ExecutionError::PruningFailed)?;
     // A decoder infers the types from the encoding, so different types
-    // would mean that the witness data is read differently.
-    if decoded.ihr() != pruned.ihr() {
+    // would mean that the witness data is read differently. The AMR covers
+    // every node and type, so this also rejects a program which is not the
+    // one its encoding decodes to.
+    if decoded.ihr() != pruned.ihr() || decoded.amr() != pruned.amr() {
         return Err(ExecutionError::PruningFailed);
     }
     let mut tracker = AntiDosTracker::default();

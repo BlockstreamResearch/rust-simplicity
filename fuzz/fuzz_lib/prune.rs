@@ -3,7 +3,6 @@
 //! Checks of pruning on generated programs
 
 use arbitrary::Unstructured;
-use simplicity::bit_machine::ExecutionError;
 use simplicity::ffi::tests::{ffi::SimplicityErr, run_program, TestUpTo};
 use simplicity::hashes::sha256::Midstate;
 use simplicity::jet::{elements::ElementsEnv, Elements};
@@ -20,9 +19,6 @@ const MAX_COST: Cost = Cost::from_milliweight(1_000_000_000);
 pub enum PruneOutcome {
     /// The program was too expensive or too large to run, and was skipped.
     Skipped,
-    /// Pruning failed with [`ExecutionError::PruningFailed`]: it could not produce a
-    /// program which consensus accepts.
-    PruningFailed,
     /// The program was pruned and passed every check.
     Checked,
 }
@@ -47,7 +43,6 @@ pub fn check_prune(data: &[u8]) -> PruneOutcome {
 
     let pruned = match program.prune(&env) {
         Ok(pruned) => pruned,
-        Err(ExecutionError::PruningFailed) => return PruneOutcome::PruningFailed,
         Err(e) => panic!("pruning should succeed when execution does: {e}"),
     };
     assert_eq!(pruned.cmr(), program.cmr(), "pruning should keep the CMR");
@@ -125,19 +120,16 @@ mod tests {
     #[test]
     fn check_prune_on_pseudorandom_inputs() {
         const N: usize = 1000;
-        let (mut skipped, mut failed, mut checked) = (0, 0, 0);
+        let (mut skipped, mut checked) = (0, 0);
         for data in pseudorandom_inputs(N) {
             match check_prune(&data) {
                 PruneOutcome::Skipped => skipped += 1,
-                PruneOutcome::PruningFailed => failed += 1,
                 PruneOutcome::Checked => checked += 1,
             }
         }
-        let stats =
-            format!("of {N}: skipped {skipped}, pruning failed {failed}, checked {checked}");
-        // Pruning cannot yet resolve every set of case nodes which become one node
-        // when pruned, but generated programs should rarely contain one.
-        assert!(failed <= N / 100, "{stats}");
-        assert!(checked >= N * 95 / 100, "{stats}");
+        assert!(
+            checked >= N * 95 / 100,
+            "of {N}: skipped {skipped}, checked {checked}"
+        );
     }
 }
