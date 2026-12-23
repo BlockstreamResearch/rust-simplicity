@@ -1,6 +1,9 @@
 # Unreleased
 
 * Fix stack overflow in the `human_encoding` parser on deeply nested input by returning the new `Error::NestingTooDeep` [#397](https://github.com/BlockstreamResearch/rust-simplicity/issues/397).
+* Fix `LimitError::MaxFramesExceeded` to report `MAX_FRAMES` [#424](https://github.com/BlockstreamResearch/rust-simplicity/issues/424).
+* Fix `NodeBounds` overflow that could let `BitMachine::for_program` accept programs exceeding its cell limit.
+  `Cost::of_type` now saturates at `u32::MAX` instead of truncating larger widths [#427](https://github.com/BlockstreamResearch/rust-simplicity/pull/427).
 
 # 0.10.0 - 2026-11-25
 
