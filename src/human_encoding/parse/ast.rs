@@ -110,7 +110,7 @@ impl Type {
 #[derive(Logos, Debug, Clone, PartialEq)]
 #[logos(skip r"[ \t\r\n]+")] // skip whitespace
 #[logos(skip r"--[^\n]*")] // skip line comments
-enum Token {
+pub enum Token {
     // Punctuatiions
     #[token(":=")]
     Assign,

@@ -4,6 +4,8 @@
 
 mod ast;
 
+pub use self::ast::Token;
+
 use crate::dag::{Dag, DagLike, InternalSharing};
 use crate::jet::Jet;
 use crate::node;

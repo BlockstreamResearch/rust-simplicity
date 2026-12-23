@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 pub use self::error::{Error, ErrorSet};
 pub use self::named_node::NamedCommitNode;
+pub use self::parse::Token;
 
 /// Line/column pair
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Default, Hash)]
@@ -34,6 +35,16 @@ impl Position {
     /// Create a new position from line and column.
     pub fn new(line: usize, column: usize) -> Self {
         Position { line, column }
+    }
+
+    /// The line number, starting at 1.
+    pub fn line(&self) -> usize {
+        self.line
+    }
+
+    /// The column number, starting at 1, which counts chars.
+    pub fn column(&self) -> usize {
+        self.column
     }
 }
 
