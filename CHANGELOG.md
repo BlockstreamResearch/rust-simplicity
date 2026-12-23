@@ -5,6 +5,7 @@
 * Fix `NodeBounds` overflow that could let `BitMachine::for_program` accept programs exceeding its cell limit.
   `Cost::of_type` now saturates at `u32::MAX` instead of truncating larger widths [#427](https://github.com/BlockstreamResearch/rust-simplicity/pull/427).
 * Add `bit_machine::Limits` and `BitMachine::for_program_with_limits` with an Elements consensus preset [#417](https://github.com/BlockstreamResearch/rust-simplicity/issues/417), [#424](https://github.com/BlockstreamResearch/rust-simplicity/issues/424).
+* Add `Limits::with_max_cost` and `LimitError::MaxCostExceeded`, set to `Cost::CONSENSUS_MAX` in `Limits::ELEMENTS_CONSENSUS` [#416](https://github.com/BlockstreamResearch/rust-simplicity/issues/416).
 
 # 0.10.0 - 2026-11-25
 
