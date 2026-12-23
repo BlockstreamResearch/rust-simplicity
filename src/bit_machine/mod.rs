@@ -752,4 +752,36 @@ mod tests {
             let _ = bomb.finalize_pruned(&CoreEnv::new());
         });
     }
+
+    #[test]
+    fn for_program_rejects_saturated_width() {
+        use crate::node::CoreConstructible as _;
+
+        type Node<'brand> = Arc<crate::ConstructNode<'brand>>;
+
+        crate::types::Context::with_context(|ctx| {
+            let bit = Node::const_word(&ctx, crate::Word::u1(0));
+
+            // The width saturates at usize::MAX, but pairs need no extra cells.
+            let mut wide = Arc::clone(&bit);
+            for _ in 0..usize::BITS {
+                wide = Node::pair(&wide, &wide).unwrap();
+            }
+
+            // One extra cell on top of the saturated width used to wrap to zero cells.
+            let one_cell = Node::comp(&Node::unit(&ctx), &bit).unwrap();
+            let one_cell = Node::comp(&one_cell, &Node::unit(&ctx)).unwrap();
+            let program = Node::comp(&wide, &one_cell)
+                .unwrap()
+                .finalize_unpruned()
+                .unwrap();
+            assert!(matches!(
+                BitMachine::for_program(&program),
+                Err(LimitError::MaxCellsExceeded {
+                    got: usize::MAX,
+                    ..
+                })
+            ));
+        });
+    }
 }
