@@ -8,6 +8,7 @@
 
 use super::Frame;
 use crate::analysis::IO_EXTRA_FRAMES;
+use crate::Cost;
 use core::fmt;
 use std::error;
 
@@ -28,6 +29,7 @@ const HARD_MAX_FRAMES: usize = isize::MAX as usize / core::mem::size_of::<Frame>
 pub struct Limits {
     max_cells: usize,
     max_frames: usize,
+    max_cost: Option<Cost>,
 }
 
 impl Limits {
@@ -35,14 +37,16 @@ impl Limits {
     pub const DEFAULT: Self = Self {
         max_cells: MAX_CELLS,
         max_frames: MAX_FRAMES,
+        max_cost: None,
     };
 
-    /// Elements consensus limits (`CELLS_MAX` and `2 * DAG_LEN_MAX`).
+    /// Elements consensus limits (`CELLS_MAX`, `2 * DAG_LEN_MAX`, and [`Cost::CONSENSUS_MAX`]).
     ///
-    /// Rust's non-TCO cell bound is conservative relative to C; DAG length is not checked.
+    /// Rust's non-TCO cell bound is conservative relative to C; DAG length and witness budget are not checked.
     pub const ELEMENTS_CONSENSUS: Self = Self {
         max_cells: 0x50_0000,
         max_frames: 2 * 8_000_000,
+        max_cost: Some(Cost::CONSENSUS_MAX),
     };
 
     /// Set the maximum number of cells (bits), including input and output.
@@ -57,6 +61,12 @@ impl Limits {
         self
     }
 
+    /// Set the maximum static cost, or `None` to disable the cost check.
+    pub const fn with_max_cost(mut self, max_cost: Option<Cost>) -> Self {
+        self.max_cost = max_cost;
+        self
+    }
+
     /// The configured cell limit.
     pub const fn max_cells(&self) -> usize {
         self.max_cells
@@ -65,6 +75,11 @@ impl Limits {
     /// The configured frame limit.
     pub const fn max_frames(&self) -> usize {
         self.max_frames
+    }
+
+    /// The configured cost limit, or `None` if disabled.
+    pub const fn max_cost(&self) -> Option<Cost> {
+        self.max_cost
     }
 }
 
@@ -93,6 +108,12 @@ pub enum LimitError {
         /// A description of which frame count exceeded the limit.
         bound: &'static str,
     },
+    MaxCostExceeded {
+        /// The program's static cost.
+        got: Cost,
+        /// The maximum allowed cost.
+        max: Cost,
+    },
 }
 
 impl fmt::Display for LimitError {
@@ -100,6 +121,13 @@ impl fmt::Display for LimitError {
         let (limit, got, max, bound) = match self {
             LimitError::MaxCellsExceeded { got, max, bound } => ("cells", got, max, bound),
             LimitError::MaxFramesExceeded { got, max, bound } => ("frames", got, max, bound),
+            LimitError::MaxCostExceeded { got, max } => {
+                return write!(
+                    f,
+                    "maximum cost exceeded (needed {} milliweight, maximum {} milliweight)",
+                    got, max,
+                );
+            }
         };
         write!(
             f,
@@ -169,6 +197,15 @@ impl Limits {
             bounds.extra_frames.checked_add(IO_EXTRA_FRAMES),
             "extra frames + fixed overhead",
         )?;
+
+        if let Some(max) = self.max_cost {
+            if bounds.cost > max {
+                return Err(LimitError::MaxCostExceeded {
+                    got: bounds.cost,
+                    max,
+                });
+            }
+        }
         Ok((total_cells, total_frames))
     }
 }
@@ -241,6 +278,7 @@ mod tests {
                 let (bytes, witness) = program.to_vec_with_witness();
                 let c = run_program(&bytes, &witness, TestUpTo::Everything, None, None).unwrap();
                 assert_eq!(c.eval_result, expected);
+                assert_eq!(program.bounds().cost, Cost::from_milliweight(c.cost_bound));
 
                 BitMachine::for_program(&program).unwrap();
                 let result = BitMachine::for_program_with_limits(&program, limits);
@@ -257,6 +295,42 @@ mod tests {
                     ));
                 }
             }
+        });
+    }
+
+    #[test]
+    fn cost_limit() {
+        types::Context::with_context(|ctx| {
+            let unit = Node::unit(&ctx).finalize_unpruned().unwrap();
+            let cost = unit.bounds().cost;
+            let below = Cost::from_milliweight(99);
+            BitMachine::for_program_with_limits(&unit, Limits::DEFAULT.with_max_cost(Some(cost)))
+                .unwrap();
+            assert_eq!(
+                BitMachine::for_program_with_limits(
+                    &unit,
+                    Limits::DEFAULT.with_max_cost(Some(below))
+                )
+                .err(),
+                Some(LimitError::MaxCostExceeded {
+                    got: cost,
+                    max: below,
+                })
+            );
+
+            let mut node = Node::comp(&Node::bit_true(&ctx), &Node::unit(&ctx)).unwrap();
+            for _ in 0..23 {
+                node = Node::comp(&node, &node).unwrap();
+            }
+            let expensive = node.finalize_unpruned().unwrap();
+            assert!(matches!(
+                BitMachine::for_program_with_limits(&expensive, Limits::ELEMENTS_CONSENSUS),
+                Err(LimitError::MaxCostExceeded {
+                    max: Cost::CONSENSUS_MAX,
+                    ..
+                })
+            ));
+            BitMachine::for_program(&expensive).unwrap();
         });
     }
 
