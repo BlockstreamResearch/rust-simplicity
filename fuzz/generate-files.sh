@@ -109,7 +109,7 @@ $(for name in $(listTargetNames); do echo "$name,"; done)
           components: "llvm-tools-preview"
 
       - name: Install Dependencies
-        run: cargo update && cargo update -p cc --precise 1.0.83 && cargo install --force cargo-fuzz
+        run: cargo update && cargo update -p cc --precise 1.0.83 && cargo install --force --locked cargo-fuzz
 
       - name: Run Fuzz Target
         run: ./fuzz/fuzz.sh "\${{ matrix.fuzz_target }}"
