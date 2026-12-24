@@ -1,6 +1,8 @@
 # Unreleased
 
 * Fix stack overflow in the `human_encoding` parser on deeply nested input by returning the new `Error::NestingTooDeep` [#397](https://github.com/BlockstreamResearch/rust-simplicity/issues/397).
+* `BitcoinEnv::new` and `ElementsEnv::new` return `Result<Self, EnvError>`. They reject a wrong number of UTXOs, an input index out of range, a control block with more than 128 nodes and a transaction too large for libsimplicity, which gave wrong hashes, a NULL pointer dereference or a panic.
+  `SighashCache::simplicity_spend_signature_hash` returns these as `PrevoutsSize`, `IndexOutOfInputsBounds` or `Encode` errors [#412](https://github.com/BlockstreamResearch/rust-simplicity/issues/412).
 
 # 0.10.0 - 2026-11-25
 

@@ -219,6 +219,8 @@ pub(super) fn new_tx_env(
     genesis_hash: elements::BlockHash,
     ix: u32,
 ) -> c_elements::CTxEnv {
+    // libsimplicity dereferences both.
+    assert!(!tx.is_null() && !taproot.is_null());
     unsafe {
         let mut tx_env = std::mem::MaybeUninit::<c_elements::CTxEnv>::uninit();
         c_elements::c_set_txEnv(

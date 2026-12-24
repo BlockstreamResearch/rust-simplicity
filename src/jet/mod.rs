@@ -57,6 +57,85 @@ impl std::fmt::Display for JetFailed {
 
 impl std::error::Error for JetFailed {}
 
+/// Error building a transaction environment.
+#[cfg(feature = "bitcoin")]
+#[non_exhaustive]
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum EnvError {
+    /// The number of UTXOs is not the number of inputs.
+    WrongUtxoCount {
+        /// The number of inputs.
+        inputs: usize,
+        /// The number of UTXOs.
+        utxos: usize,
+    },
+    /// The input index is not less than the number of inputs.
+    InputIndexOutOfRange {
+        /// The input index.
+        index: u32,
+        /// The number of inputs.
+        inputs: usize,
+    },
+    /// The control block has more than 128 nodes.
+    ControlBlockTooLong {
+        /// The number of nodes.
+        nodes: usize,
+    },
+    /// The transaction or a UTXO script is larger than `u32::MAX` bytes.
+    TransactionTooLarge,
+}
+
+#[cfg(feature = "bitcoin")]
+impl EnvError {
+    /// Checks what libsimplicity requires of an environment, before anything is allocated in C.
+    ///
+    /// `size` must be at least every count and length that libsimplicity takes as a `u32`.
+    fn check(
+        inputs: usize,
+        utxos: usize,
+        index: u32,
+        nodes: usize,
+        size: usize,
+    ) -> Result<(), Self> {
+        if utxos != inputs {
+            Err(EnvError::WrongUtxoCount { inputs, utxos })
+        } else if index as usize >= inputs {
+            Err(EnvError::InputIndexOutOfRange { index, inputs })
+        } else if nodes > ::bitcoin::taproot::TAPROOT_CONTROL_MAX_NODE_COUNT {
+            Err(EnvError::ControlBlockTooLong { nodes })
+        } else if u32::try_from(size).is_err() {
+            Err(EnvError::TransactionTooLarge)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[cfg(feature = "bitcoin")]
+impl std::fmt::Display for EnvError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match *self {
+            EnvError::WrongUtxoCount { inputs, utxos } => {
+                write!(f, "got {} UTXOs for {} inputs", utxos, inputs)
+            }
+            EnvError::InputIndexOutOfRange { index, inputs } => {
+                write!(
+                    f,
+                    "input index {} is out of range for {} inputs",
+                    index, inputs
+                )
+            }
+            EnvError::ControlBlockTooLong { nodes } => {
+                write!(f, "control block has {} nodes, more than 128", nodes)
+            }
+            EnvError::TransactionTooLarge => f.write_str("transaction is too large"),
+        }
+    }
+}
+
+#[cfg(feature = "bitcoin")]
+impl std::error::Error for EnvError {}
+
 /// An environment for jets to read.
 pub trait JetEnvironment {
     /// The type of jet that this environment supports.
