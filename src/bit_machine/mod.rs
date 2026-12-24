@@ -46,11 +46,19 @@ pub struct BitMachine {
 
 impl BitMachine {
     /// Construct a Bit Machine with enough space to execute the given program.
+    ///
+    /// This applies [`Limits::DEFAULT`] without checking whether Elements
+    /// would accept the program.
+    /// Use [`Self::for_program_with_limits`] to apply other limits.
     pub fn for_program(program: &RedeemNode) -> Result<Self, LimitError> {
         Self::for_program_with_limits(program, Limits::DEFAULT)
     }
 
     /// Construct a Bit Machine for the given program with custom resource `limits`.
+    ///
+    /// Even with [`Limits::ELEMENTS_CONSENSUS`], this only checks resource bounds.
+    /// Rust can reject a program that Elements accepts because the C evaluator
+    /// can reuse cells through tail call optimization.
     pub fn for_program_with_limits(
         program: &RedeemNode,
         limits: Limits,
@@ -226,7 +234,8 @@ impl BitMachine {
     ///
     ///  ## Precondition
     ///
-    /// The Bit Machine is constructed via [`Self::for_program()`] to ensure enough space.
+    /// Construct the Bit Machine for this `program` with [`Self::for_program`]
+    /// or [`Self::for_program_with_limits`].
     pub fn exec<JE: JetEnvironment>(
         &mut self,
         program: &RedeemNode,
@@ -242,7 +251,8 @@ impl BitMachine {
     ///
     ///  ## Precondition
     ///
-    /// The Bit Machine is constructed via [`Self::for_program()`] to ensure enough space.
+    /// Construct the Bit Machine for this `program` with [`Self::for_program`]
+    /// or [`Self::for_program_with_limits`].
     pub fn exec_with_tracker<JE: JetEnvironment, T: ExecTracker>(
         &mut self,
         program: &RedeemNode,
