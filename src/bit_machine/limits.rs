@@ -34,6 +34,9 @@ pub struct Limits {
 
 impl Limits {
     /// Default limits used by [`BitMachine::for_program`](crate::BitMachine::for_program).
+    ///
+    /// These guard local allocations. They allow more cells and fewer frames
+    /// than [`Self::ELEMENTS_CONSENSUS`].
     pub const DEFAULT: Self = Self {
         max_cells: MAX_CELLS,
         max_frames: MAX_FRAMES,
@@ -254,6 +257,42 @@ mod tests {
                 Err(LimitError::MaxFramesExceeded { got: 3, max: 2, .. })
             ));
         });
+    }
+
+    #[test]
+    fn platform_ceilings_cap_configured_limits() {
+        let limits = Limits::DEFAULT
+            .with_max_cells(usize::MAX)
+            .with_max_frames(usize::MAX);
+        assert_eq!(
+            limits.check_max_cells(Some(HARD_MAX_CELLS), "extra cells"),
+            Ok(HARD_MAX_CELLS)
+        );
+        for got in [Some(HARD_MAX_CELLS + 1), None] {
+            assert_eq!(
+                limits.check_max_cells(got, "extra cells"),
+                Err(LimitError::MaxCellsExceeded {
+                    got: got.unwrap_or(usize::MAX),
+                    max: HARD_MAX_CELLS,
+                    bound: "extra cells",
+                })
+            );
+        }
+
+        assert_eq!(
+            limits.check_max_frames(Some(HARD_MAX_FRAMES), "extra frames"),
+            Ok(HARD_MAX_FRAMES)
+        );
+        for got in [Some(HARD_MAX_FRAMES + 1), None] {
+            assert_eq!(
+                limits.check_max_frames(got, "extra frames"),
+                Err(LimitError::MaxFramesExceeded {
+                    got: got.unwrap_or(usize::MAX),
+                    max: HARD_MAX_FRAMES,
+                    bound: "extra frames",
+                })
+            );
+        }
     }
 
     #[test]
