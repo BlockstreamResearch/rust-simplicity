@@ -19,6 +19,8 @@ const MAX_FRAMES: usize = 1024 * 1024;
 const HARD_MAX_CELLS: usize = usize::MAX - 7;
 // Each frame stack is a Vec<Frame> and cannot exceed isize::MAX bytes.
 const HARD_MAX_FRAMES: usize = isize::MAX as usize / core::mem::size_of::<Frame>();
+// A saturated cost cannot be distinguished from an exact cost of u32::MAX.
+const HARD_MAX_COST: Cost = Cost::from_milliweight(u32::MAX - 1);
 
 /// Resource limits checked by
 /// [`BitMachine::for_program_with_limits`](crate::BitMachine::for_program_with_limits).
@@ -65,6 +67,9 @@ impl Limits {
     }
 
     /// Set the maximum static cost, or `None` to disable the cost check.
+    ///
+    /// Static costs saturate at `u32::MAX` milliweight, so the largest
+    /// effective limit is `u32::MAX - 1` milliweight.
     pub const fn with_max_cost(mut self, max_cost: Option<Cost>) -> Self {
         self.max_cost = max_cost;
         self
@@ -112,7 +117,7 @@ pub enum LimitError {
         bound: &'static str,
     },
     MaxCostExceeded {
-        /// The program's static cost.
+        /// The program's static cost, saturated at `u32::MAX` milliweight.
         got: Cost,
         /// The maximum allowed cost.
         max: Cost,
@@ -202,6 +207,7 @@ impl Limits {
         )?;
 
         if let Some(max) = self.max_cost {
+            let max = max.min(HARD_MAX_COST);
             if bounds.cost > max {
                 return Err(LimitError::MaxCostExceeded {
                     got: bounds.cost,
@@ -370,6 +376,22 @@ mod tests {
                 })
             ));
             BitMachine::for_program(&expensive).unwrap();
+
+            // Doubling once more saturates the cached cost.
+            let saturated = Node::comp(&node, &node)
+                .unwrap()
+                .finalize_unpruned()
+                .unwrap();
+            let max = Cost::from_milliweight(u32::MAX);
+            let limits = Limits::ELEMENTS_CONSENSUS.with_max_cost(Some(max));
+            assert_eq!(
+                BitMachine::for_program_with_limits(&saturated, limits).err(),
+                Some(LimitError::MaxCostExceeded {
+                    got: max,
+                    max: Cost::from_milliweight(u32::MAX - 1),
+                })
+            );
+            BitMachine::for_program_with_limits(&saturated, limits.with_max_cost(None)).unwrap();
         });
     }
 
