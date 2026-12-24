@@ -84,7 +84,7 @@ impl LimitError {
         if got > MAX_FRAMES {
             Err(Self::MaxFramesExceeded {
                 got,
-                max: MAX_CELLS,
+                max: MAX_FRAMES,
                 bound,
             })
         } else {
@@ -116,5 +116,23 @@ impl LimitError {
             "extra frames + fixed overhead",
         )?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_error_reports_frame_limit() {
+        let result = LimitError::check_max_frames(MAX_FRAMES + 1, "extra frames");
+        assert!(matches!(
+            result,
+            Err(LimitError::MaxFramesExceeded {
+                got,
+                max: MAX_FRAMES,
+                ..
+            }) if got == MAX_FRAMES + 1
+        ));
     }
 }

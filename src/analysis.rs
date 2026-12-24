@@ -94,10 +94,14 @@ impl Cost {
     /// This means that the maximum budget is an unreachable upper bound.
     pub const CONSENSUS_MAX: Self = Cost(4_000_050_000);
 
-    /// Return the cost of a type with the given bit width.
+    /// Return the cost of a type with the given bit width, saturating at `u32::MAX`.
     pub const fn of_type(bit_width: usize) -> Self {
-        // Cast safety: bit width cannot be more than 2^32 - 1
-        Cost(bit_width as u32)
+        // Compare in u64 so the check sees the full width before narrowing to u32.
+        if bit_width as u64 > u32::MAX as u64 {
+            Cost(u32::MAX)
+        } else {
+            Cost(bit_width as u32)
+        }
     }
 
     /// Convert the given milli weight units into cost.
@@ -323,8 +327,9 @@ impl NodeBounds {
     /// Node bounds for a `comp` node
     pub fn comp(left: Self, right: Self, mid_ty_bit_width: usize) -> NodeBounds {
         NodeBounds {
-            extra_cells: mid_ty_bit_width + cmp::max(left.extra_cells, right.extra_cells),
-            extra_frames: 1 + cmp::max(left.extra_frames, right.extra_frames),
+            extra_cells: mid_ty_bit_width
+                .saturating_add(cmp::max(left.extra_cells, right.extra_cells)),
+            extra_frames: cmp::max(left.extra_frames, right.extra_frames).saturating_add(1),
             cost: Cost::OVERHEAD + Cost::of_type(mid_ty_bit_width) + left.cost + right.cost,
         }
     }
@@ -368,9 +373,9 @@ impl NodeBounds {
     ) -> NodeBounds {
         NodeBounds {
             extra_cells: left_source_bit_width
-                + left_target_bit_width
-                + cmp::max(left.extra_cells, right.extra_cells),
-            extra_frames: 2 + cmp::max(left.extra_frames, right.extra_frames),
+                .saturating_add(left_target_bit_width)
+                .saturating_add(cmp::max(left.extra_cells, right.extra_cells)),
+            extra_frames: cmp::max(left.extra_frames, right.extra_frames).saturating_add(2),
             cost: Cost::OVERHEAD
                 + Cost::of_type(left_source_bit_width)
                 + Cost::of_type(left_source_bit_width)
@@ -426,6 +431,31 @@ pub(crate) const IO_EXTRA_FRAMES: usize = 2;
 mod tests {
     use super::*;
     use simplicity_sys::ffi::bounded::cost_overhead;
+
+    #[test]
+    fn type_cost_saturates() {
+        assert_eq!(Cost::of_type(u32::MAX as usize - 1), Cost(u32::MAX - 1));
+        assert_eq!(Cost::of_type(u32::MAX as usize), Cost(u32::MAX));
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(Cost::of_type(1usize << 32), Cost(u32::MAX));
+    }
+
+    #[test]
+    fn node_bounds_saturate() {
+        let unit = NodeBounds::unit();
+        let child = NodeBounds {
+            extra_cells: 1,
+            extra_frames: usize::MAX - 1,
+            ..unit
+        };
+        let disconnect = NodeBounds::disconnect(child, unit, 1, 256, usize::MAX);
+        assert_eq!(disconnect.extra_cells, usize::MAX);
+        assert_eq!(disconnect.extra_frames, usize::MAX);
+
+        let comp = NodeBounds::comp(disconnect, unit, 1);
+        assert_eq!(comp.extra_cells, usize::MAX);
+        assert_eq!(comp.extra_frames, usize::MAX);
+    }
 
     #[test]
     fn test_overhead() {
