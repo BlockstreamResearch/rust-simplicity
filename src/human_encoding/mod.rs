@@ -10,13 +10,13 @@ mod error;
 mod named_node;
 mod parse;
 
-use crate::dag::{DagLike, MaxSharing};
+use crate::dag::{DagLike, InternalSharing};
 use crate::jet::Jet;
 use crate::node::{self, CommitNode, NoWitness};
 use crate::types;
 use crate::{Cmr, ConstructNode, Ihr, Value};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::str;
 use std::sync::Arc;
 
@@ -137,9 +137,11 @@ impl Forest {
         let mut witness_lines = vec![];
         let mut const_lines = vec![];
         let mut program_lines = vec![];
-        // Pass 1: compute string data for every node
+        let mut definitions = HashSet::new();
+        // Pass 1: compute string data for every named node. Maximal sharing may
+        // skip nodes with different names but identical underlying expressions.
         for root in self.roots.values() {
-            for data in root.as_ref().post_order_iter::<MaxSharing<_>>() {
+            for data in root.as_ref().post_order_iter::<InternalSharing>() {
                 let node = data.node;
                 let name = node.name();
                 let mut expr_str = match node.inner() {
@@ -167,6 +169,13 @@ impl Forest {
 
                 let arrow = node.arrow();
                 let arrow_str = format!(": {} -> {}", arrow.source, arrow.target).replace('×', "*"); // for human-readable encoding stick with ASCII
+
+                // A named expression can be reachable from several roots. Emit
+                // identical declarations once, preserving all distinct names and
+                // type ascriptions rather than merging by expression alone.
+                if !definitions.insert((expr_str.clone(), arrow_str.clone())) {
+                    continue;
+                }
 
                 let print = Print {
                     cmr: node.cmr(),
@@ -410,6 +419,61 @@ mod tests {
             panic!("serialized program should re-parse: {}\n{}", e, reserialize)
         });
         assert_eq!(program, round_trip);
+    }
+
+    #[test]
+    fn string_serialize_named_forest_round_trip() {
+        let cases = [
+            (
+                "node := unit : 1 -> 1\nmain := comp node node\nout := pair node node\n",
+                &["node", "main", "out"][..],
+            ),
+            (
+                "alpha := unit : 1 -> 1\nbeta := unit : 1 -> 1\nmain := comp alpha beta\n",
+                &["alpha", "beta", "main"][..],
+            ),
+            (
+                "main := comp unit iden\nout := comp unit iden : 1 -> 1\n",
+                &["ut1", "id2", "main", "out"][..],
+            ),
+            (
+                "alpha := unit : 1 -> 1\nbeta := unit : 1 -> 1\nmain := comp alpha alpha\nout := pair beta beta\n",
+                &["alpha", "beta", "main", "out"][..],
+            ),
+            (
+                "node := unit : 1 -> 1\nmain := comp node node\n",
+                &["node", "main"][..],
+            ),
+        ];
+
+        for (source, names) in cases {
+            let program = Forest::parse::<Core>(source).expect("parse");
+            let serialized = program.string_serialize();
+            let definitions: Vec<_> = serialized
+                .lines()
+                .filter_map(|line| line.split_once(":=").map(|(name, _)| name.trim()))
+                .collect();
+            assert_eq!(definitions.len(), names.len(), "{}", serialized);
+            for name in names {
+                assert_eq!(
+                    definitions
+                        .iter()
+                        .filter(|definition| definition == &name)
+                        .count(),
+                    1,
+                    "{} must be declared once:\n{}",
+                    name,
+                    serialized,
+                );
+            }
+            let round_trip = Forest::parse::<Core>(&serialized).unwrap_or_else(|err| {
+                panic!(
+                    "serialized program should re-parse: {}\n{}",
+                    err, serialized
+                )
+            });
+            assert_eq!(program, round_trip);
+        }
     }
 
     #[test]
