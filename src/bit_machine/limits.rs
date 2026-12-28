@@ -84,7 +84,7 @@ impl LimitError {
         if got > MAX_FRAMES {
             Err(Self::MaxFramesExceeded {
                 got,
-                max: MAX_CELLS,
+                max: MAX_FRAMES,
                 bound,
             })
         } else {
