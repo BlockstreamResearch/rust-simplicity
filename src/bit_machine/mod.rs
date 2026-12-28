@@ -14,7 +14,6 @@ use std::error;
 use std::fmt;
 use std::sync::Arc;
 
-use crate::analysis;
 use crate::jet::JetEnvironment;
 use crate::jet::{Jet, JetFailed};
 use crate::node::{self, RedeemNode};
@@ -22,7 +21,7 @@ use crate::types::Final;
 use crate::{Cmr, FailEntropy, Value};
 use frame::Frame;
 
-pub use self::limits::LimitError;
+pub use self::limits::{LimitError, Limits};
 pub use self::tracker::{
     ExecTracker, NoTracker, NodeOutput, PruneTracker, SetTracker, StderrTracker,
 };
@@ -47,15 +46,30 @@ pub struct BitMachine {
 
 impl BitMachine {
     /// Construct a Bit Machine with enough space to execute the given program.
+    ///
+    /// This applies [`Limits::DEFAULT`] without checking whether Elements
+    /// would accept the program.
+    /// Use [`Self::for_program_with_limits`] to apply other limits.
     pub fn for_program(program: &RedeemNode) -> Result<Self, LimitError> {
-        LimitError::check_program(program)?;
-        let io_width = program.arrow().source.bit_width() + program.arrow().target.bit_width();
+        Self::for_program_with_limits(program, Limits::DEFAULT)
+    }
+
+    /// Construct a Bit Machine for the given program with custom resource `limits`.
+    ///
+    /// Even with [`Limits::ELEMENTS_CONSENSUS`], this only checks resource bounds.
+    /// Rust can reject a program that Elements accepts because the C evaluator
+    /// can reuse cells through tail call optimization.
+    pub fn for_program_with_limits(
+        program: &RedeemNode,
+        limits: Limits,
+    ) -> Result<Self, LimitError> {
+        let (total_cells, total_frames) = limits.check_program(program)?;
 
         Ok(Self {
-            data: vec![0; (io_width + program.bounds().extra_cells).div_ceil(8)],
+            data: vec![0; total_cells.div_ceil(8)],
             next_frame_start: 0,
-            read: Vec::with_capacity(program.bounds().extra_frames + analysis::IO_EXTRA_FRAMES),
-            write: Vec::with_capacity(program.bounds().extra_frames + analysis::IO_EXTRA_FRAMES),
+            read: Vec::with_capacity(total_frames),
+            write: Vec::with_capacity(total_frames),
             source_ty: program.arrow().source.clone(),
         })
     }
@@ -220,7 +234,8 @@ impl BitMachine {
     ///
     ///  ## Precondition
     ///
-    /// The Bit Machine is constructed via [`Self::for_program()`] to ensure enough space.
+    /// Construct the Bit Machine for this `program` with [`Self::for_program`]
+    /// or [`Self::for_program_with_limits`].
     pub fn exec<JE: JetEnvironment>(
         &mut self,
         program: &RedeemNode,
@@ -236,7 +251,8 @@ impl BitMachine {
     ///
     ///  ## Precondition
     ///
-    /// The Bit Machine is constructed via [`Self::for_program()`] to ensure enough space.
+    /// Construct the Bit Machine for this `program` with [`Self::for_program`]
+    /// or [`Self::for_program_with_limits`].
     pub fn exec_with_tracker<JE: JetEnvironment, T: ExecTracker>(
         &mut self,
         program: &RedeemNode,
