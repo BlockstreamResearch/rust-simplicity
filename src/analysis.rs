@@ -4,20 +4,29 @@ use crate::jet::Jet;
 use std::{cmp, fmt};
 
 use crate::value::Word;
-#[cfg(feature = "bitcoin")]
-use bitcoin::VarInt;
 #[cfg(feature = "serde")]
 use serde::Serialize;
 
-/// Copy of [`bitcoin::Weight`] that uses [`u32`] instead of [`u64`].
+/// Return the CompactSize encoded length in bytes of `n`.
+#[cfg(any(feature = "bitcoin", feature = "elements"))]
+const fn compact_size_len(n: usize) -> usize {
+    match n as u64 {
+        0..=0xfc => 1,
+        0xfd..=0xffff => 3,
+        0x1_0000..=0xffff_ffff => 5,
+        _ => 9,
+    }
+}
+
+/// Transaction weight measured in weight units, stored as a [`u32`].
 ///
-/// This struct is useful for conversions between [`bitcoin::Weight`]
-/// (which uses [`u64`]) and [`Cost`] (which uses [`u32`]).
-#[cfg(feature = "bitcoin")]
+/// Like `bitcoin::Weight`, this represents transaction weight units,
+/// using [`u32`] rather than [`u64`] for conversions with [`Cost`].
+#[cfg(any(feature = "bitcoin", feature = "elements"))]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct U32Weight(u32);
 
-#[cfg(feature = "bitcoin")]
+#[cfg(any(feature = "bitcoin", feature = "elements"))]
 impl std::ops::Sub for U32Weight {
     type Output = Self;
 
@@ -118,11 +127,11 @@ impl Cost {
     /// The budget is the serialized size of the witness stack, in weight units, plus 50 weight units.
     /// Bitcoin and Elements serialize a witness stack the same way.
     /// A CompactSize item count, then each item with a CompactSize length prefix.
-    #[cfg(feature = "bitcoin")]
+    #[cfg(any(feature = "bitcoin", feature = "elements"))]
     fn get_budget(script_witness: &[Vec<u8>]) -> U32Weight {
-        let mut serialized_len = VarInt::from(script_witness.len()).size();
+        let mut serialized_len = compact_size_len(script_witness.len());
         for item in script_witness {
-            serialized_len += VarInt::from(item.len()).size() + item.len();
+            serialized_len += compact_size_len(item.len()) + item.len();
         }
 
         // A witness longer than u32::MAX bytes covers any `Cost`, so saturate
@@ -135,7 +144,7 @@ impl Cost {
 
     /// Return whether the cost is within the budget of
     /// the given script witness of a transaction input.
-    #[cfg(feature = "bitcoin")]
+    #[cfg(any(feature = "bitcoin", feature = "elements"))]
     pub fn is_budget_valid(self, script_witness: &[Vec<u8>]) -> bool {
         let budget = Self::get_budget(script_witness);
         self.0 <= budget.0.saturating_mul(1000)
@@ -146,7 +155,7 @@ impl Cost {
     ///
     /// Returns `None` if the cost already fits.
     /// Otherwise the length is at least 1, because an annex starts with the `0x50` tag (BIP 341).
-    #[cfg(feature = "bitcoin")]
+    #[cfg(any(feature = "bitcoin", feature = "elements"))]
     pub fn get_annex_padding_size(self, script_witness: &[Vec<u8>]) -> Option<usize> {
         let weight = U32Weight::from(self);
         let budget = Self::get_budget(script_witness);
@@ -167,8 +176,8 @@ impl Cost {
         // The annex is one more stack item.
         // If that takes the item count past 252 or 65 535, its CompactSize grows by 2 bytes,
         // which also count towards the budget, so take them off the deficit first.
-        let count_prefix_growth = VarInt::from(script_witness.len() + 1).size()
-            - VarInt::from(script_witness.len()).size();
+        let count_prefix_growth =
+            compact_size_len(script_witness.len() + 1) - compact_size_len(script_witness.len());
         let deficit = deficit.saturating_sub(count_prefix_growth);
 
         // `padding_len` counts the zero bytes after the 0x50 tag, so
@@ -223,14 +232,14 @@ impl std::ops::Add for Cost {
     }
 }
 
-#[cfg(feature = "bitcoin")]
+#[cfg(any(feature = "bitcoin", feature = "elements"))]
 impl From<U32Weight> for Cost {
     fn from(value: U32Weight) -> Self {
         Self(value.0.saturating_mul(1000))
     }
 }
 
-#[cfg(feature = "bitcoin")]
+#[cfg(any(feature = "bitcoin", feature = "elements"))]
 impl From<Cost> for U32Weight {
     fn from(value: Cost) -> Self {
         // Round up, because part of a weight unit still needs a whole unit of budget
@@ -434,7 +443,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "bitcoin")]
+    #[cfg(any(feature = "bitcoin", feature = "elements"))]
     fn cost_to_weight() {
         let test_vectors = vec![
             (Cost::NEVER_EXECUTED, 0),
@@ -457,7 +466,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "bitcoin")]
+    #[cfg(any(feature = "bitcoin", feature = "elements"))]
     fn padding_vectors() -> Vec<(Cost, Vec<Vec<u8>>, Option<usize>)> {
         // An empty witness has a budget of 51 WU: 50 WU plus its 1-byte item count.
         let empty = 51_000;
@@ -504,7 +513,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "bitcoin")]
+    #[cfg(any(feature = "bitcoin", feature = "elements"))]
     fn test_get_annex_padding_size() {
         for (cost, mut witness, expected) in padding_vectors() {
             let size = cost.get_annex_padding_size(&witness);
@@ -545,6 +554,34 @@ mod tests {
             if let Some(annex) = annex {
                 assert_eq!(annex[0], 0x50);
                 assert!(annex[1..].iter().all(|&b| b == 0x00));
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(any(feature = "bitcoin", feature = "elements"))]
+    fn test_compact_size_len() {
+        let cases: &[(u64, usize)] = &[
+            (0, 1),
+            (1, 1),
+            (252, 1),
+            (253, 3),
+            (65_535, 3),
+            (65_536, 5),
+            (u64::from(u32::MAX), 5),
+            (u64::from(u32::MAX) + 1, 9),
+            (u64::MAX, 9),
+        ];
+
+        for &(val, expected) in cases {
+            if let Ok(n) = usize::try_from(val) {
+                assert_eq!(compact_size_len(n), expected, "n = {n}");
+                #[cfg(feature = "bitcoin")]
+                assert_eq!(
+                    compact_size_len(n),
+                    bitcoin::VarInt::from(n).size(),
+                    "n = {n}"
+                );
             }
         }
     }
