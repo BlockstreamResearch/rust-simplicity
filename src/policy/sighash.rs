@@ -79,11 +79,17 @@ impl<T: Deref<Target = elements::Transaction> + Clone> SighashCache<T> {
             .iter()
             .map(|o| ElementsUtxo::from(O::borrow(o).clone()))
             .collect();
+        let ix = u32::try_from(input_index).map_err(|_| {
+            elements::sighash::Error::IndexOutOfInputsBounds {
+                index: input_index,
+                inputs_size: self.tx.input.len(),
+            }
+        })?;
 
         let simplicity_env = crate::jet::elements::ElementsEnv::new(
             (*self.tx).borrow(),
             utxos,
-            input_index as u32,
+            ix,
             script_cmr,
             control_block,
             None,
