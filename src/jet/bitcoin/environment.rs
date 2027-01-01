@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: CC0-1.0
 
+use crate::jet::EnvError;
 use crate::Cmr;
 
-use bitcoin::taproot::ControlBlock;
+use bitcoin::taproot::{ControlBlock, TAPROOT_CONTROL_MAX_NODE_COUNT};
 use simplicity_sys::c_jets::c_env::bitcoin as c_bitcoin;
 
 use super::c_env;
@@ -25,12 +26,37 @@ where
         ix: u32,
         script_cmr: Cmr,
         control_block: ControlBlock,
-    ) -> Self {
-        let c_tx = c_env::new_tx(tx.borrow(), utxos);
+    ) -> Result<Self, EnvError> {
+        let tx_ref: &bitcoin::Transaction = tx.borrow();
+        let inputs = tx_ref.input.len();
+        if utxos.len() != inputs {
+            return Err(EnvError::WrongUtxoCount {
+                inputs,
+                utxos: utxos.len(),
+            });
+        }
+        if ix as usize >= inputs {
+            return Err(EnvError::InputIndexOutOfRange { index: ix, inputs });
+        }
+        let nodes = control_block.merkle_branch.len();
+        if nodes > TAPROOT_CONTROL_MAX_NODE_COUNT {
+            return Err(EnvError::ControlBlockTooLong { nodes });
+        }
+        // libsimplicity takes counts and lengths as `u32`s, and each is at most
+        // the size of the transaction or of a UTXO script.
+        let size = utxos
+            .iter()
+            .map(|utxo| utxo.script_pubkey.len())
+            .fold(tx_ref.total_size(), usize::max);
+        if u32::try_from(size).is_err() {
+            return Err(EnvError::TransactionTooLarge);
+        }
+
+        let c_tx = c_env::new_tx(tx_ref, utxos);
         let c_tap_env = c_env::new_tap_env(&control_block, script_cmr);
         let c_tx_env = c_env::new_tx_env(c_tx, c_tap_env, ix);
 
-        BitcoinEnv { c_tx_env, tx, ix }
+        Ok(BitcoinEnv { c_tx_env, tx, ix })
     }
 
     /// The transaction of this environment

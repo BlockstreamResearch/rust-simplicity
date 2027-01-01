@@ -13,7 +13,7 @@ use bitcoin::transaction::Version;
 use bitcoin::{Amount, OutPoint, ScriptBuf, Sequence, Transaction, TxIn, TxOut, Txid, Witness};
 
 use crate::bit_machine::ExecutionError;
-use crate::jet::{Bitcoin, BitcoinEnv};
+use crate::jet::{Bitcoin, BitcoinEnv, EnvError};
 use crate::node::{ConstructNode, CoreConstructible as _};
 use crate::types::{self, Final};
 use crate::{BitMachine, Cmr, Value};
@@ -85,7 +85,7 @@ impl Fixture {
         }
     }
 
-    fn env(&self) -> Env {
+    fn env(&self) -> Result<Env, EnvError> {
         BitcoinEnv::new(
             self.tx.clone(),
             &self.utxos,
@@ -119,7 +119,7 @@ fn run_jet(jet: Bitcoin, input: &Value, env: &Env) -> Result<Value, ExecutionErr
 #[test]
 fn jets_read_the_environment() {
     let fixture = Fixture::new();
-    let env = fixture.env();
+    let env = fixture.env().unwrap();
     let txid = fixture.tx.compute_txid().to_byte_array();
 
     for (jet, expected) in [
@@ -153,7 +153,7 @@ fn jets_read_the_environment() {
 
 #[test]
 fn env_hashes_match_independent_digests() {
-    let env = Fixture::new().env();
+    let env = Fixture::new().env().unwrap();
 
     for (jet, expected) in [
         (Bitcoin::TxHash, TX_HASH),
@@ -164,6 +164,29 @@ fn env_hashes_match_independent_digests() {
         let value = run_jet(jet, &Value::unit(), &env).unwrap();
         assert_eq!(value, Value::u256(expected), "{jet:?}");
     }
+}
+
+#[test]
+fn new_checks_utxos_and_index() {
+    let mut fixture = Fixture::new();
+    fixture.utxos.pop();
+    assert_eq!(
+        fixture.env().err(),
+        Some(EnvError::WrongUtxoCount {
+            inputs: 3,
+            utxos: 2
+        })
+    );
+
+    let mut fixture = Fixture::new();
+    fixture.ix = 3;
+    assert_eq!(
+        fixture.env().err(),
+        Some(EnvError::InputIndexOutOfRange {
+            index: 3,
+            inputs: 3
+        })
+    );
 }
 
 /// `check_lock_height` and `check_lock_time` accept a 32-bit value iff it is at
@@ -191,7 +214,7 @@ fn check_lock_height_and_time() {
                 input.sequence = Sequence::MAX;
             }
         }
-        let env = fixture.env();
+        let env = fixture.env().unwrap();
 
         // `LockTime` returns the field itself, whether or not it applies.
         let raw = run_jet(Bitcoin::LockTime, &Value::unit(), &env).unwrap();
@@ -237,7 +260,7 @@ fn annex_jets_hash_the_annex_after_its_0x50() {
         // Another input's annex, which must stay with that input
         fixture.tx.input[0].witness = Witness::from_slice(&[vec![0x01], vec![0x50, 0xcc]]);
         fixture.tx.input[1].witness = Witness::from_slice(witness);
-        let env = fixture.env();
+        let env = fixture.env().unwrap();
 
         let value = run_jet(Bitcoin::CurrentAnnexHash, &Value::unit(), &env).unwrap();
         assert_eq!(value, annex_hash(annex), "{witness:?}");

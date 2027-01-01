@@ -191,16 +191,19 @@ fn env_with_spent_utxos(
         annex,
         BlockHash::GENESIS_PREVIOUS_BLOCK_HASH, // Dummy genesis hash
     )
+    .unwrap()
 }
 
 fn null_env() -> ElementsEnv<Arc<Transaction>> {
+    // The input index must point at an input.
+    let (txin, spent_utxo) = txin_utils::explicit();
     let tx = Transaction {
         version: u32::default(),
         lock_time: LockTime::ZERO,
-        input: Vec::default(),
+        input: vec![txin],
         output: Vec::default(),
     };
-    env_with_spent_utxos(tx, Vec::default(), None)
+    env_with_spent_utxos(tx, vec![spent_utxo], None)
 }
 
 pub(super) mod txout_utils {
