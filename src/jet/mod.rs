@@ -17,6 +17,8 @@ pub mod bitcoin;
 pub mod core;
 #[cfg(feature = "elements")]
 pub mod elements;
+#[cfg(feature = "bitcoin")]
+mod env_error;
 mod init;
 pub mod type_name;
 
@@ -25,6 +27,8 @@ pub use self::core::CoreEnv;
 pub use crate::jet::bitcoin::BitcoinEnv;
 #[cfg(feature = "elements")]
 pub use elements::ElementsTxEnv;
+#[cfg(feature = "bitcoin")]
+pub use env_error::EnvError;
 
 #[cfg(feature = "bitcoin")]
 pub use init::bitcoin::Bitcoin;

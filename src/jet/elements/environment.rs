@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: CC0-1.0
 
+use crate::jet::EnvError;
 use crate::merkle::cmr::Cmr;
 use elements::confidential;
-use elements::taproot::ControlBlock;
+use elements::taproot::{ControlBlock, TAPROOT_CONTROL_MAX_NODE_COUNT};
 use simplicity_sys::c_jets::c_env::elements as c_elements;
 use std::borrow::Borrow;
 
@@ -64,18 +65,43 @@ where
         control_block: ControlBlock,
         annex: Option<Vec<u8>>,
         genesis_hash: elements::BlockHash,
-    ) -> Self {
-        let c_tx = c_env::new_tx(tx.borrow(), &utxos);
+    ) -> Result<Self, EnvError> {
+        let tx_ref: &elements::Transaction = tx.borrow();
+        let inputs = tx_ref.input.len();
+        if utxos.len() != inputs {
+            return Err(EnvError::WrongUtxoCount {
+                inputs,
+                utxos: utxos.len(),
+            });
+        }
+        if ix as usize >= inputs {
+            return Err(EnvError::InputIndexOutOfRange { index: ix, inputs });
+        }
+        let nodes = control_block.merkle_branch.as_inner().len();
+        if nodes > TAPROOT_CONTROL_MAX_NODE_COUNT {
+            return Err(EnvError::ControlBlockTooLong { nodes });
+        }
+        // libsimplicity takes counts and lengths as `u32`s, and each is at most
+        // the size of the transaction or of a UTXO script.
+        let size = utxos
+            .iter()
+            .map(|utxo| utxo.script_pubkey.len())
+            .fold(tx_ref.size(), usize::max);
+        if u32::try_from(size).is_err() {
+            return Err(EnvError::TransactionTooLarge);
+        }
+
+        let c_tx = c_env::new_tx(tx_ref, &utxos);
         let c_tap_env = c_env::new_tap_env(&control_block, script_cmr);
         let c_tx_env = c_env::new_tx_env(c_tx, c_tap_env, genesis_hash, ix);
-        ElementsEnv {
+        Ok(ElementsEnv {
             c_tx_env,
             tx,
             ix,
             control_block,
             annex,
             genesis_hash,
-        }
+        })
     }
 
     /// Obtains the FFI compatible CTxEnv from self
@@ -152,5 +178,6 @@ impl ElementsEnv<elements::Transaction> {
             None,
             elements::BlockHash::GENESIS_PREVIOUS_BLOCK_HASH,
         )
+        .expect("valid dummy environment")
     }
 }

@@ -95,7 +95,8 @@ fn test_ffi_env() {
         ctrl_block,
         None,
         BlockHash::GENESIS_PREVIOUS_BLOCK_HASH,
-    );
+    )
+    .unwrap();
 
     types::Context::with_context(|ctx| {
         let prog = Arc::<ConstructNode>::jet(&ctx, &Elements::LockTime);
@@ -168,6 +169,7 @@ fn annex_test_env(witness_1: Vec<Vec<u8>>) -> ElementsEnv<Arc<Transaction>> {
         None,
         BlockHash::GENESIS_PREVIOUS_BLOCK_HASH,
     )
+    .unwrap()
 }
 
 #[test]
